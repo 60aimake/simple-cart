@@ -169,7 +169,7 @@ body.shop .qty{flex:0 1 44px;font-size:16px}
   <div id="keep" style="display:none;margin-top:14px;padding:10px 12px;border:1px solid var(--line);
     border-radius:10px;background:var(--card);color:var(--dim);font-size:13px;line-height:1.7">
     창을 닫아도 지금까지 누른 것은 남습니다.<br>같은 주소를 다시 누르면 이어서 하실 수 있습니다.</div>
-  <div class="ver" id="ver">편한 장바구니 <b>v1.3.0</b> · 2026-11-21<br>혼자서도 둘이서도 쓰입니다<br>링크로 보내기 · 집에 확인받기 · 이어서 하기</div>
+  <div class="ver" id="ver">편한 장바구니 <b>v1.3.1</b> · 2026-12-03<br>혼자서도 둘이서도 쓰입니다<br>링크로 보내기 · 집에 확인받기 · 이어서 하기</div>
 </div>
 
 <div class="bar">
@@ -225,20 +225,29 @@ function catOf(n){
   return MINE;
 }
 function picked(){
-  var out=[];
+  var out=[], seen={};
   CATS.concat([MINE]).forEach(function(c){
     ALL.filter(function(a){return a.cat===c;}).forEach(function(a){
-      if(S.pick[a.name]) out.push(S.pick[a.name]);
+      /* 2026-12-03 : 품목 목록에 같은 이름이 두 번 있어도 줄은 한 번만 그린다 */
+      if(S.pick[a.name] && !seen[a.name]){ seen[a.name]=1; out.push(S.pick[a.name]); }
     });
   });
   Object.keys(S.pick).forEach(function(k){
-    if(out.indexOf(S.pick[k])<0) out.push(S.pick[k]);
+    if(!seen[k]){ seen[k]=1; out.push(S.pick[k]); }
   });
   return out;
 }
+/* 2026-12-03 : 같은 이름을 또 담으면 줄을 늘리지 않고 개수를 **더한다** */
 function add(name, qty, unit){
   if(!S.pick[name]) S.pick[name] = {name:name, cat:catOf(name), qty:qty||1, bought:false, unit:unit||''};
-  else { if(qty) S.pick[name].qty = qty; if(unit) S.pick[name].unit = unit; }
+  else {
+    S.pick[name].qty = (S.pick[name].qty || 1) + (qty || 1);
+    if(unit) S.pick[name].unit = unit;
+  }
+}
+/* 2026-12-03 : 품목 목록에 같은 이름이 있으면 또 넣지 않는다 (754·790줄과 같게) */
+function addWord(name){
+  if(idxOf(name) < 0) ALL.push({ name:name, cat:MINE });
 }
 
 /* ───── 링크 공유 (2026-11-21) ─────
@@ -319,6 +328,8 @@ var WORDS = (function(){
   return w;
 })();
 function esc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+/* 2026-12-03 : 품목 뒤에 붙어도 되는 조사 */
+var JOSA = ['랑','이랑','와','과','하고','도','은','는','이','가','을','를','만','좀','나','이나'];
 var KP = Object.keys(KNUM).sort(function(a,b){return b.length-a.length;}).join('|');
 
 function qtyAfter(line, end){
@@ -343,9 +354,13 @@ function parse(line){
       var s = m.index, e = s + word.length, busy = false;
       for(i=s;i<e;i++) if(taken[i]) busy = true;
       if(busy) continue;
-      if(word.length === 1){
-        if(s > 0 && /[가-힣]/.test(line.charAt(s-1))) continue;
-        if(e < line.length && /[가-힣]/.test(line.charAt(e))) continue;
+      /* 2026-12-03 : 적은 글자에 한글이 더 붙어 있으면 뽑지 않는다
+         「들기름병」에서 「들기름」만 떼어 가던 것을 막는다
+         뒤에 붙은 것이 조사(랑·과·도·를 …)일 때만 품목으로 본다 */
+      if(s > 0 && /[가-힣]/.test(line.charAt(s-1))) continue;
+      if(e < line.length && /[가-힣]/.test(line.charAt(e))){
+        var tail = line.slice(e).match(/^[가-힣]+/)[0];
+        if(JOSA.indexOf(tail) < 0) continue;
       }
       for(i=s;i<e;i++) taken[i] = true;
       got.push({name:name, at:s, q:qtyAfter(line, e)});
@@ -367,11 +382,16 @@ function parse(line){
 function addLine(line){
   line = (line||'').trim();
   if(!line) return;
-  var r = parse(line);
+  var r = parse(line), rest = r.rest, put = r.got.length;
   r.got.forEach(function(g){ add(g.name, g.q ? g.q.n : 1, g.q ? g.q.unit : ''); });
-  showAsk(r.rest);
-  if(r.got.length) toast(r.got.length + '가지 담았습니다');
-  else if(!r.rest.length) toast('알아듣지 못했습니다');
+  /* 2026-12-03 : 못 알아들은 말이 **하나뿐이면** 그대로 담는다
+     「담기」를 눌렀는데 아무 일도 안 일어나던 것을 막는다 */
+  if(!put && rest.length === 1){
+    addWord(rest[0]); add(rest[0], 1, ''); put = 1; rest = [];
+  }
+  showAsk(rest);
+  if(put) toast(put + '가지 담았습니다');
+  else if(!rest.length) toast('알아듣지 못했습니다');
   save(); render();
 }
 function showAsk(rest){
@@ -384,7 +404,7 @@ function showAsk(rest){
     var b = document.createElement('button');
     b.textContent = t;
     b.onclick = function(){
-      ALL.push({name:t, cat:MINE});
+      addWord(t);          /* 2026-12-03 : 같은 이름을 또 넣지 않는다 */
       add(t, 1, '');
       b.parentNode.removeChild(b);
       if(!btns.children.length) box.style.display = 'none';
@@ -582,7 +602,16 @@ function clearAsk(){
   open2();
   document.getElementById('cNo').onclick = close2;
   document.getElementById('cYes').onclick = function(){
-    S.pick = {}; close2(); S.mode='plan'; save(); render(); toast('목록을 비웠습니다');
+    /* 2026-12-03 : 품목 목록에 쌓인 「내가 넣은 것」 찌꺼기도 같이 치운다
+       이것을 안 치우면 비운 뒤에 담아도 줄이 여러 개로 그려졌다 */
+    S.pick = {};
+    var keep = [], saw = {};
+    ALL.forEach(function(a){
+      if(a.cat !== MINE){ keep.push(a); return; }
+      if(!saw[a.name]){ saw[a.name] = 1; keep.push(a); }
+    });
+    ALL = keep;
+    close2(); S.mode='plan'; save(); render(); toast('목록을 비웠습니다');
   };
 }
 function open2(){ document.getElementById('mask').className = 'mask on'; }
